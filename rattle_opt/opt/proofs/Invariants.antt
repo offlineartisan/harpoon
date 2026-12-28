@@ -1,0 +1,54 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.harpoon_base.specs use
+    bytes_eq_prefix,
+    first_occ_prefix,
+    has_val_prefix,
+    resolve_changes,
+    resolve_state
+from Rattle.harpoon_opt.crate.given use
+    resolve_displayed_opt-given,
+    strip_prefix_path_opt-given
+from RattleGenerated.Prelude use
+    Bool, cond, length, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+
+abbrev pub resolve_displayed_opt {𝓁} : resolve_displayed_opt-given {𝓁, _}
+resolve_displayed_opt = record {
+    clear_first = λ now.
+        (now.c ≤ now.vocab)
+        × (length now.first_idx.old ≡ length now.args.first_idx.old)
+        × ((x : ℕ) → x < now.c → get_or now.first_idx.old x 0 ≡ 0);
+    clear_first-measure = λ now. now.vocab - now.c;
+    clear_seen = λ now.
+        (now.s ≤ now.old_len)
+        × (length now.seen.old ≡ length now.args.seen.old)
+        × ((x : ℕ) → x < now.s → get_or now.seen.old x 0 ≡ 0);
+    clear_seen-measure = λ now. now.old_len - now.s;
+    build_first = λ now.
+        (now.j ≤ now.old_len)
+        × (length now.first_idx.old ≡ length now.args.first_idx.old)
+        × ((x : ℕ) → x < now.vocab → get_or now.first_idx.old x 0 ≡ first_occ_prefix now.old_disp.now now.j x);
+    build_first-measure = λ now. now.old_len - now.j;
+    resolve = λ now.
+        (now.i ≤ now.new_len)
+        × (now.changes ≤ now.i)
+        × (length now.out_slot.old ≡ length now.args.out_slot.old)
+        × (length now.seen.old ≡ length now.args.seen.old)
+        × (take now.i now.out_slot.old ≡ resolve_state now.old_disp.now now.new_disp.now now.i)
+        × (now.changes ≡ resolve_changes now.old_disp.now now.new_disp.now now.i)
+        × ((idx : ℕ) → idx < now.old_len →
+            get_or now.seen.old idx 0
+                ≡ cond (has_val_prefix now.out_slot.old now.i (idx + 1)) 1 0);
+    resolve-measure = λ now. now.new_len - now.i;
+}
+
+abbrev pub strip_prefix_path_opt {𝓁} : strip_prefix_path_opt-given {𝓁, _}
+strip_prefix_path_opt = record {
+    cmp = λ now.
+        (now.k ≤ now.rlen)
+        × (bytes_eq_prefix now.buf.now now.root.now now.k ≡ true);
+    cmp-measure = λ now. now.rlen - now.k;
+}

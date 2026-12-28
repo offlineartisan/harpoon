@@ -1,0 +1,69 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.harpoon_base.crate.given use
+    first_index_linear-given,
+    has_slot_linear-given,
+    resolve_displayed_base-given,
+    strip_prefix_path_base-given
+from Rattle.harpoon_base.specs use
+    bytes_eq_prefix,
+    first_occ_prefix,
+    has_val_prefix,
+    resolve_changes,
+    resolve_state
+from RattleGenerated.Prelude use
+    Bool, drop, false, length, take, true, ℕ,
+    ◌+◌, ◌-◌, ◌<◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+
+abbrev pub first_index_linear {𝓁} : first_index_linear-given {𝓁, _}
+first_index_linear = record {
+    scan = λ now.
+        (now.j ≤ now.n)
+        × (first_occ_prefix now.xs.now now.j now.key ≡ 0);
+    scan-measure = λ now. now.n - now.j;
+}
+
+abbrev pub has_slot_linear {𝓁} : has_slot_linear-given {𝓁, _}
+has_slot_linear = record {
+    scan = λ now.
+        (now.k ≤ now.limit)
+        × (has_val_prefix now.xs.now now.k now.target ≡ false);
+    scan-measure = λ now. now.limit - now.k;
+}
+
+abbrev pub resolve_displayed_base {𝓁} : resolve_displayed_base-given {𝓁, _}
+resolve_displayed_base = record {
+    outer = λ now.
+        (now.i ≤ now.new_len)
+        × (now.changes ≤ now.i)
+        × (length now.out_slot.old ≡ length now.args.out_slot.old)
+        × (take now.i now.out_slot.old ≡ resolve_state now.old_disp.now now.new_disp.now now.i)
+        × (now.changes ≡ resolve_changes now.old_disp.now now.new_disp.now now.i);
+    outer-measure = λ now. now.new_len - now.i;
+}
+
+abbrev pub strip_prefix_path_base {𝓁} : strip_prefix_path_base-given {𝓁, _}
+strip_prefix_path_base = record {
+    build_prefix = λ now.
+        (now.k ≤ now.rlen)
+        × (length now.scratch.old ≡ length now.args.scratch.old)
+        × ((idx : ℕ) → idx < now.k → get_or now.scratch.old idx 0 ≡ get_or now.root.now idx 0);
+    build_prefix-measure = λ now. now.rlen - now.k;
+    cmp_prefix = λ now.
+        (now.j ≤ now.rlen)
+        × (now.matched ≡ true)
+        × (bytes_eq_prefix now.buf.now now.root.now now.j ≡ true);
+    cmp_prefix-measure = λ now. now.rlen - now.j;
+    copy_suffix = λ now.
+        (now.m ≤ now.out_len)
+        × (length now.out.old ≡ length now.args.out.old)
+        × (take now.m now.out.old ≡ take now.m (drop now.plen now.buf.now));
+    copy_suffix-measure = λ now. now.out_len - now.m;
+    copy_all = λ now.
+        (now.m ≤ now.blen)
+        × (length now.out.old ≡ length now.args.out.old)
+        × (take now.m now.out.old ≡ take now.m now.buf.now);
+    copy_all-measure = λ now. now.blen - now.m;
+}

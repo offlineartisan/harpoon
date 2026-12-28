@@ -1,0 +1,88 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting proved baseline and optimized kernels for `ThePrimeagen/harpoon`.
+
+use harpoon_base::{resolve_displayed_base, strip_prefix_path_base};
+use harpoon_opt::{resolve_displayed_opt, strip_prefix_path_opt};
+
+ghost {
+    from Rattle.harpoon_base.specs use all_lt
+};
+
+fn check_all_lt(xs: &[u32], bound: usize) -> bool
+    ensures ok { result ≡ true → all_lt xs.now (length xs.now) bound }
+{
+    let n = xs.len();
+    let mut k = 0;
+    'check: while k < n {
+        if (xs[k] as usize) >= bound {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn harpoon_resolve_displayed_base(
+    old_disp: &[u32],
+    new_disp: &[u32],
+    out_slot: &mut [u32],
+) -> usize {
+    if old_disp.len() < 4294967294 && new_disp.len() <= out_slot.len() {
+        resolve_displayed_base(old_disp, new_disp, out_slot)
+    } else {
+        usize::MAX
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn harpoon_resolve_displayed_opt(
+    old_disp: &[u32],
+    new_disp: &[u32],
+    vocab: usize,
+    first_idx: &mut [u32],
+    seen: &mut [u8],
+    out_slot: &mut [u32],
+) -> usize {
+    if old_disp.len() < 4294967294
+        && vocab > 0
+        && vocab <= first_idx.len()
+        && old_disp.len() <= seen.len()
+        && new_disp.len() <= out_slot.len()
+        && check_all_lt(old_disp, vocab)
+        && check_all_lt(new_disp, vocab)
+    {
+        resolve_displayed_opt(old_disp, new_disp, vocab, first_idx, seen, out_slot)
+    } else {
+        usize::MAX
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn harpoon_strip_prefix_path_base(
+    buf: &[u8],
+    root: &[u8],
+    sep: u8,
+    scratch: &mut [u8],
+    out: &mut [u8],
+) -> usize {
+    if root.len() < usize::MAX
+        && root.len() + 1 <= scratch.len()
+        && buf.len() <= out.len()
+    {
+        strip_prefix_path_base(buf, root, sep, scratch, out)
+    } else {
+        usize::MAX
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn harpoon_strip_prefix_path_opt(
+    buf: &[u8],
+    root: &[u8],
+    sep: u8,
+) -> usize {
+    strip_prefix_path_opt(buf, root, sep)
+}

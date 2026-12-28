@@ -1,0 +1,426 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.harpoon_base.crate.needs use
+    first_index_linear-returns-then-xs-key-clause-exact-goal,
+    has_slot_linear-returns-then-xs-target-clause-exact-goal,
+    strip_prefix_path_base-returns-clause-exact-goal,
+    strip_prefix_path_base-returns-then-matched-clause-exact-goal
+from Rattle.harpoon_base.specs use
+    NEW_ITEM,
+    bytes_eq_prefix,
+    first_occ_prefix,
+    has_prefix_with_sep,
+    has_val_prefix,
+    resolve_changes,
+    resolve_state,
+    strip_prefix_spec
+from RattleGenerated.Prelude use
+    Bool, List, Some, [], cond, drop, eqb, false, length, ltb, refl, take, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌⊎◌, ◌||◌
+from native.List use elements, ext_get_or, get_elem?, get_elem?-eq-get_or, get_or, lengths, set
+from std.List use append-nil, append_assoc
+from std.Logic use inl, inr
+from std.Path use ap, sym, ◌∙◌
+
+-- First occurrence is bounded by prefix length.
+pub first_occ_prefix_bound :
+    (xs : List ℕ) (n x : ℕ) → first_occ_prefix xs n x ≤ n
+first_occ_prefix_bound _ zero _ = omega
+first_occ_prefix_bound xs (suc k) x =
+    let ih = first_occ_prefix_bound xs k x in
+    grind only (ih)
+
+-- First occurrence step law for `k + 1`.
+pub first_occ_prefix_step :
+    (xs : List ℕ) (k x : ℕ)
+    → first_occ_prefix xs (k + 1) x
+      ≡ cond (eqb (first_occ_prefix xs k x) 0)
+            (cond (eqb (get_or xs k 0) x) (k + 1) 0)
+            (first_occ_prefix xs k x)
+first_occ_prefix_step xs k x =
+    let h : k + 1 ≡ suc k = omega in
+    ap (λ m. first_occ_prefix xs m x) h
+
+-- Once non-zero, `first_occ_prefix` never changes as prefix grows.
+pub first_occ_prefix_sticky :
+    (xs : List ℕ) (m k x : ℕ)
+    → k ≤ m
+    → first_occ_prefix xs k x ≢ 0
+    → first_occ_prefix xs m x ≡ first_occ_prefix xs k x
+first_occ_prefix_sticky xs zero k x hle hnz =
+    let hk0 : k ≡ 0 = omega only (hle) in
+    grind only (hk0, hnz)
+first_occ_prefix_sticky xs (suc m) k x hle hnz =
+    let hcases : (k ≡ suc m) ⊎ (k ≤ m) = omega only (hle) in
+    elim hcases
+      [ inl heq ↦ ap (λ t. first_occ_prefix xs t x) (sym heq)
+      | inr hle_m ↦
+          let ih = first_occ_prefix_sticky xs m k x hle_m hnz in
+          grind only (ih, hnz)
+      ]
+
+-- `has_val_prefix` step law for `k + 1`.
+pub has_val_prefix_step :
+    (xs : List ℕ) (k t : ℕ)
+    → has_val_prefix xs (k + 1) t ≡ (has_val_prefix xs k t || eqb (get_or xs k 0) t)
+has_val_prefix_step xs k t =
+    let h : k + 1 ≡ suc k = omega in
+    ap (λ m. has_val_prefix xs m t) h
+
+-- Once true, `has_val_prefix` stays true as prefix grows.
+pub has_val_prefix_sticky :
+    (xs : List ℕ) (m k t : ℕ)
+    → k ≤ m
+    → has_val_prefix xs k t ≡ true
+    → has_val_prefix xs m t ≡ true
+has_val_prefix_sticky xs zero k t hle ht =
+    let hk0 : k ≡ 0 = omega only (hle) in
+    grind only (hk0, ht)
+has_val_prefix_sticky xs (suc m) k t hle ht =
+    let hcases : (k ≡ suc m) ⊎ (k ≤ m) = omega only (hle) in
+    elim hcases
+      [ inl heq ↦ ap (λ r. has_val_prefix xs r t) (sym heq) ∙ ht
+      | inr hle_m ↦
+          let ih = has_val_prefix_sticky xs m k t hle_m ht in
+          grind only (ih)
+      ]
+
+-- `has_val_prefix` depends only on the first `n` elements (`take m xs` for `n ≤ m`).
+pub has_val_prefix_take :
+    (xs : List ℕ) (n m t : ℕ)
+    → n ≤ m
+    → has_val_prefix (take m xs) n t ≡ has_val_prefix xs n t
+has_val_prefix_take _ zero _ _ _ = refl
+has_val_prefix_take xs (suc k) m t hle =
+    let ih = has_val_prefix_take xs k m t (omega only (hle)) in
+    let helem : get_or (take m xs) k 0 ≡ get_or xs k 0 =
+        grind only (elements, hle) in
+    grind only (ih, helem)
+
+pub has_val_prefix_take_eq :
+    (xs : List ℕ) (n t : ℕ)
+    → has_val_prefix (take n xs) n t ≡ has_val_prefix xs n t
+has_val_prefix_take_eq xs n t = has_val_prefix_take xs n n t omega
+
+-- `take (k + 1) (set xs k v) ≡ take k xs ++ [v]` when `k < length xs`.
+pub take_set_snoc :
+    (xs : List ℕ) (k v : ℕ) → k < length xs
+    → take (k + 1) (set xs k v) ≡ take k xs ++ [ v ]
+take_set_snoc xs k v hlt =
+    let lhs = take (k + 1) (set xs k v) in
+    let rhs = take k xs ++ [ v ] in
+    let hl : length lhs ≡ k + 1 = grind only (lengths, hlt) in
+    let hr : length rhs ≡ k + 1 = grind only (lengths, hlt) in
+    ext_get_or 0 lhs rhs (hl ∙ sym hr) (λ idx hidx.
+        let hbound : idx < k + 1 = omega only (hl, hidx) in
+        let hsplit : (idx < k) ⊎ (idx ≡ k) = omega only (hbound) in
+        elim hsplit
+          [ inl hlt_k ↦ grind only (elements, lengths, hlt, hlt_k)
+          | inr heq_k ↦ grind only (elements, lengths, hlt, heq_k)
+          ])
+
+-- `take (m + 1) xs ≡ take m xs ++ [get_or xs m 0]` when `m < length xs`.
+pub take_snoc :
+    (xs : List ℕ) (m : ℕ) → m < length xs
+    → take (m + 1) xs ≡ take m xs ++ [ get_or xs m 0 ]
+take_snoc xs m hlt =
+    let lhs = take (m + 1) xs in
+    let rhs = take m xs ++ [ get_or xs m 0 ] in
+    let hl : length lhs ≡ m + 1 = grind only (lengths, hlt) in
+    let hr : length rhs ≡ m + 1 = grind only (lengths, hlt) in
+    ext_get_or 0 lhs rhs (hl ∙ sym hr) (λ idx hidx.
+        let hbound : idx < m + 1 = omega only (hl, hidx) in
+        let hsplit : (idx < m) ⊎ (idx ≡ m) = omega only (hbound) in
+        elim hsplit
+          [ inl hlt_m ↦ grind only (elements, lengths, hlt, hlt_m)
+          | inr heq_m ↦ grind only (elements, lengths, hlt, heq_m)
+          ])
+
+-- `take (length xs) xs ≡ xs`.
+pub take_all_eq : (xs : List ℕ) → take (length xs) xs ≡ xs
+take_all_eq xs =
+    let hl : length (take (length xs) xs) ≡ length xs = grind only (lengths) in
+    ext_get_or 0 (take (length xs) xs) xs hl (λ idx hidx.
+        let hbound : idx < length xs = omega only (hl, hidx) in
+        grind only (elements, hbound))
+
+-- `take (length xs - p) (drop p xs) ≡ drop p xs`.
+pub take_drop_all :
+    (xs : List ℕ) (p : ℕ) → p ≤ length xs
+    → take (length xs - p) (drop p xs) ≡ drop p xs
+take_drop_all xs p hle =
+    let hd : length (drop p xs) ≡ length xs - p = grind only (lengths, hle) in
+    ap (λ m. take m (drop p xs)) (sym hd) ∙ take_all_eq (drop p xs)
+
+-- `bytes_eq_prefix` step law for `k + 1`.
+pub bytes_eq_prefix_step :
+    (a b : List ℕ) (k : ℕ)
+    → bytes_eq_prefix a b (k + 1) ≡ (bytes_eq_prefix a b k && eqb (get_or a k 0) (get_or b k 0))
+bytes_eq_prefix_step a b k =
+    let h : k + 1 ≡ suc k = omega in
+    ap (bytes_eq_prefix a b) h
+
+-- Once false, `bytes_eq_prefix` stays false as prefix grows.
+pub bytes_eq_prefix_false_sticky :
+    (a b : List ℕ) (m k : ℕ)
+    → k ≤ m
+    → bytes_eq_prefix a b k ≡ false
+    → bytes_eq_prefix a b m ≡ false
+bytes_eq_prefix_false_sticky a b zero k hle hf =
+    let hk0 : k ≡ 0 = omega only (hle) in
+    grind only (hk0, hf)
+bytes_eq_prefix_false_sticky a b (suc m) k hle hf =
+    let hcases : (k ≡ suc m) ⊎ (k ≤ m) = omega only (hle) in
+    elim hcases
+      [ inl heq ↦ ap (bytes_eq_prefix a b) (sym heq) ∙ hf
+      | inr hle_m ↦
+          let ih = bytes_eq_prefix_false_sticky a b m k hle_m hf in
+          grind only (ih)
+      ]
+
+-- `resolve_state` step law for `i + 1`.
+pub resolve_state_step :
+    (old_d new_d : List ℕ) (i : ℕ)
+    → resolve_state old_d new_d (i + 1)
+      ≡ resolve_state old_d new_d i ++ [
+            cond (eqb (get_or new_d i 0) 0)
+                0
+                (let found = first_occ_prefix old_d (length old_d) (get_or new_d i 0) in
+                 cond (eqb found 0)
+                     NEW_ITEM
+                     (cond (has_val_prefix (resolve_state old_d new_d i) i found) 0 found))
+        ]
+resolve_state_step old_d new_d i =
+    let h : i + 1 ≡ suc i = omega in
+    ap (resolve_state old_d new_d) h
+
+-- `resolve_changes` step law for `i + 1`.
+pub resolve_changes_step :
+    (old_d new_d : List ℕ) (i : ℕ)
+    → resolve_changes old_d new_d (i + 1)
+      ≡ resolve_changes old_d new_d i +
+            cond (eqb (get_or new_d i 0) 0)
+                0
+                (let found = first_occ_prefix old_d (length old_d) (get_or new_d i 0) in
+                 cond (eqb found 0)
+                     1
+                     (cond (eqb (found - 1) i) 0 1))
+resolve_changes_step old_d new_d i =
+    let h : i + 1 ≡ suc i = omega in
+    ap (resolve_changes old_d new_d) h
+
+pub ruleset default_tactic = (
+    auto,
+    elements,
+    lengths,
+    get_elem?-eq-get_or,
+    append-nil,
+    append_assoc,
+    first_occ_prefix_bound,
+    first_occ_prefix_step,
+    has_val_prefix_step,
+    has_val_prefix_take_eq,
+    take_set_snoc,
+    take_snoc,
+    take_all_eq,
+    take_drop_all,
+    bytes_eq_prefix_step,
+    resolve_state_step,
+    resolve_changes_step
+)
+
+pub first_index_linear-returns-then-xs-key-clause-exact {𝓁} :
+    first_index_linear-returns-then-xs-key-clause-exact-goal {𝓁}
+first_index_linear-returns-then-xs-key-clause-exact known =
+    let xs = known.args.xs.now in
+    let j = known.scan.j in
+    let key = known.args.key in
+    let hlt : j < length xs =
+        omega only (known.scan-test.is, known.len-n.ensures.value) in
+    let hval : get_or xs j 0 ≡ known.element-xs.value =
+        grind only (get_elem?-eq-get_or xs 0 hlt, known.element-xs.is) in
+    let hstep : first_occ_prefix xs (j + 1) key ≡ j + 1 =
+        grind only (
+            first_occ_prefix_step xs j key,
+            known.scan.invariant,
+            hval,
+            known.if-xs-key.is
+        ) in
+    let hle : j + 1 ≤ length xs = omega only (hlt) in
+    let hnz : first_occ_prefix xs (j + 1) key ≢ 0 =
+        grind only (hstep) in
+    sym (first_occ_prefix_sticky xs (length xs) (j + 1) key hle hnz ∙ hstep)
+
+pub has_slot_linear-returns-then-xs-target-clause-exact {𝓁} :
+    has_slot_linear-returns-then-xs-target-clause-exact-goal {𝓁}
+has_slot_linear-returns-then-xs-target-clause-exact known =
+    let xs = known.args.xs.now in
+    let k = known.scan.k in
+    let target = known.args.target in
+    let hlt : k < length xs =
+        omega only (known.scan-test.is, known.requires.lim_bound) in
+    let hval : get_or xs k 0 ≡ known.element-xs.value =
+        grind only (get_elem?-eq-get_or xs 0 hlt, known.element-xs.is) in
+    let hstep : has_val_prefix xs (k + 1) target ≡ true =
+        grind only (
+            has_val_prefix_step xs k target,
+            hval,
+            known.if-xs-target.is
+        ) in
+    let hle : k + 1 ≤ known.args.limit = omega only (known.scan-test.is) in
+    sym (has_val_prefix_sticky xs known.args.limit (k + 1) target hle hstep)
+
+pub strip_prefix_path_base-returns-then-matched-clause-exact {𝓁} :
+    strip_prefix_path_base-returns-then-matched-clause-exact-goal {𝓁}
+strip_prefix_path_base-returns-then-matched-clause-exact known =
+    let buf = known.args.buf.now in
+    let root = known.args.root.now in
+    let sep = known.args.sep in
+    let rlen = known.len-rlen.result in
+    let hbe : bytes_eq_prefix buf root (length root) ≡ true =
+        elim known.after-cmp_prefix.branch
+          [ inl way ↦
+              elim known.after-if-matched.branch
+                [ inl w2 ↦ grind only (known.if-matched-then-blen-rlen.is, w2.matched-is)
+                | inr w2 ↦ grind only (known.if-matched-then-blen-rlen.is, w2.matched-is, way.matched-is)
+                ]
+          | inr way ↦
+              grind only (known.cmp_prefix.invariant, way.cmp_prefix-test.is, known.len-rlen.ensures.value)
+          ] in
+    let hsep : get_or buf (length root) 0 ≡ sep =
+        elim known.after-if-matched.branch
+          [ inl w2 ↦ grind only (known.if-matched-then-blen-rlen.is, w2.matched-is)
+          | inr w2 ↦
+              elim w2.not-then-matched.branch
+                [ inl w3 ↦ grind only (known.if-matched-then-blen-rlen.is, w2.matched-is, w3.if-matched.is)
+                | inr w3 ↦
+                    let scr = set known.build_prefix.scratch rlen sep in
+                    let hblt : rlen < length buf =
+                        omega only (known.if-blen-rlen.is, known.len-blen.ensures.value) in
+                    let hslt : rlen < length scr =
+                        grind only (lengths, known.len-rlen.ensures.value, known.requires.scratch_cap, known.build_prefix.invariant) in
+                    let hb : get_or buf rlen 0 ≡ w3.element-buf.value =
+                        grind only (get_elem?-eq-get_or buf 0 hblt, w3.element-buf.is) in
+                    let hs : get_or scr rlen 0 ≡ w3.element-scratch-2.value =
+                        grind only (get_elem?-eq-get_or scr 0 hslt, w3.element-scratch-2.is) in
+                    grind only (
+                        elements,
+                        lengths,
+                        known.len-rlen.ensures.value,
+                        known.requires.scratch_cap,
+                        known.build_prefix.invariant,
+                        hb,
+                        hs,
+                        w3.if-buf-scratch-then-matched.is
+                    )
+                ]
+          ] in
+    let hhas : has_prefix_with_sep buf root sep ≡ true =
+        grind only (
+            known.if-rlen-gt0.is,
+            known.if-blen-rlen.is,
+            known.len-blen.ensures.value,
+            known.len-rlen.ensures.value,
+            hbe,
+            hsep
+        ) in
+    let hdrop : take (length buf - (length root + 1)) (drop (length root + 1) buf) ≡ drop (length root + 1) buf =
+        take_drop_all buf (length root + 1) (omega only (known.if-blen-rlen.is, known.len-blen.ensures.value, known.len-rlen.ensures.value)) in
+    grind only (
+        known.copy_suffix.invariant,
+        known.copy_suffix-test.is,
+        known.end-out,
+        known.plen.is,
+        known.out_len.is,
+        known.len-blen.ensures.value,
+        known.len-rlen.ensures.value,
+        hhas,
+        hdrop
+    )
+
+pub strip_prefix_path_base-returns-clause-exact {𝓁} :
+    strip_prefix_path_base-returns-clause-exact-goal {𝓁}
+strip_prefix_path_base-returns-clause-exact known =
+    let buf = known.args.buf.now in
+    let root = known.args.root.now in
+    let sep = known.args.sep in
+    let hno : has_prefix_with_sep buf root sep ≡ false =
+        elim known.after-if-rlen-gt0.branch
+          [ inl w1 ↦
+              elim w1.after-cmp_prefix.branch
+                [ inl w2 ↦
+                    let j = w1.cmp_prefix.j in
+                    let hlt : j < length root =
+                        omega only (w2.cmp_prefix-test.is, known.len-rlen.ensures.value) in
+                    let hscr : get_or (set w1.build_prefix.scratch known.len-rlen.result sep) j 0 ≡ get_or root j 0 =
+                        let h1 : get_or (set w1.build_prefix.scratch known.len-rlen.result sep) j 0
+                                 ≡ get_or w1.build_prefix.scratch j 0 =
+                            grind only (elements, w2.cmp_prefix-test.is) in
+                        let h2 : get_or w1.build_prefix.scratch j 0 ≡ get_or root j 0 =
+                            w1.build_prefix.invariant.2 j (omega only (w1.build_prefix.invariant, w1.build_prefix-test.is, w2.cmp_prefix-test.is)) in
+                        h1 ∙ h2 in
+                    let scr = set w1.build_prefix.scratch known.len-rlen.result sep in
+                    let hblt : j < length buf =
+                        omega only (w2.cmp_prefix-test.is, w1.if-blen-rlen.is, known.len-blen.ensures.value) in
+                    let hslt : j < length scr =
+                        grind only (lengths, w2.cmp_prefix-test.is, known.len-rlen.ensures.value, known.requires.scratch_cap, w1.build_prefix.invariant) in
+                    let hb : get_or buf j 0 ≡ w2.element-buf.value =
+                        grind only (get_elem?-eq-get_or buf 0 hblt, w2.element-buf.is) in
+                    let hs : get_or scr j 0 ≡ w2.element-scratch-2.value =
+                        grind only (get_elem?-eq-get_or scr 0 hslt, w2.element-scratch-2.is) in
+                    let hbf : bytes_eq_prefix buf root (j + 1) ≡ false =
+                        grind only (
+                            bytes_eq_prefix_step buf root j,
+                            hb,
+                            hs,
+                            w2.if-buf-scratch.is,
+                            hscr
+                        ) in
+                    let hball : bytes_eq_prefix buf root (length root) ≡ false =
+                        bytes_eq_prefix_false_sticky buf root (length root) (j + 1) (omega only (hlt)) hbf in
+                    grind only (hball)
+                | inr w2 ↦
+                    elim w1.after-if-matched.branch
+                      [ inl w3 ↦
+                          let scr = set w1.build_prefix.scratch known.len-rlen.result sep in
+                          let hblt : known.len-rlen.result < length buf =
+                              omega only (w1.if-blen-rlen.is, known.len-blen.ensures.value) in
+                          let hslt : known.len-rlen.result < length scr =
+                              grind only (lengths, known.len-rlen.ensures.value, known.requires.scratch_cap, w1.build_prefix.invariant) in
+                          let hb : get_or buf known.len-rlen.result 0 ≡ w3.element-buf.value =
+                              grind only (get_elem?-eq-get_or buf 0 hblt, w3.element-buf.is) in
+                          let hs : get_or scr known.len-rlen.result 0 ≡ w3.element-scratch-2.value =
+                              grind only (get_elem?-eq-get_or scr 0 hslt, w3.element-scratch-2.is) in
+                          let hsep_ne : get_or buf (length root) 0 ≢ sep =
+                              grind only (
+                                  elements,
+                                  lengths,
+                                  known.len-rlen.ensures.value,
+                                  known.requires.scratch_cap,
+                                  w1.build_prefix.invariant,
+                                  hb,
+                                  hs,
+                                  w3.if-buf-scratch-then-matched.is
+                              ) in
+                          grind only (hsep_ne)
+                      | inr w3 ↦
+                          grind only (w1.if-matched-then-blen-rlen.is, w3.matched-is, w2.matched-is)
+                      ]
+                ]
+          | inr w1 ↦
+              elim w1.not-then-rlen-gt0.branch
+                [ inl w2 ↦ grind only (w2.if-rlen-gt0.is, known.len-rlen.ensures.value)
+                | inr w2 ↦ grind only (w2.if-blen-rlen.is, known.len-blen.ensures.value, known.len-rlen.ensures.value)
+                ]
+          ] in
+    grind only (
+        known.copy_all.invariant,
+        known.copy_all-test.is,
+        known.end-out,
+        known.len-blen.ensures.value,
+        take_all_eq,
+        hno
+    )

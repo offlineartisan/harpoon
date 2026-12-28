@@ -1,0 +1,90 @@
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, drop, eqb, false, length, ltb, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌, ◌||◌
+from native.List use get_or
+
+abbrev pub NEW_ITEM : ℕ
+NEW_ITEM = 4294967295
+
+-- First 1-based occurrence of `x` in `xs[0..n]`, or `0` if absent.
+abbrev pub first_occ_prefix : List ℕ → ℕ → ℕ → ℕ
+first_occ_prefix _ zero _ = 0
+first_occ_prefix xs (suc k) x =
+    let prev = first_occ_prefix xs k x in
+    cond (eqb prev 0)
+        (cond (eqb (get_or xs k 0) x) (k + 1) 0)
+        prev
+
+-- Whether `target` appears in `xs[0..n]`.
+abbrev pub has_val_prefix : List ℕ → ℕ → ℕ → Bool
+has_val_prefix _ zero _ = false
+has_val_prefix xs (suc k) target =
+    has_val_prefix xs k target || eqb (get_or xs k 0) target
+
+-- Resolved slot list for `new_d[0..n]` against `old_d`:
+--   0          = blank line or duplicate of an already-placed existing item
+--   1 + j      = reuse existing item at first occurrence `j` in `old_d`
+--   NEW_ITEM   = create new item (non-blank line absent from `old_d`)
+abbrev pub resolve_state : List ℕ → List ℕ → ℕ → List ℕ
+resolve_state _ _ zero = []
+resolve_state old_d new_d (suc i) =
+    let prev = resolve_state old_d new_d i in
+    let v = get_or new_d i 0 in
+    let slot =
+        cond (eqb v 0)
+            0
+            (let found = first_occ_prefix old_d (length old_d) v in
+             cond (eqb found 0)
+                 NEW_ITEM
+                 (cond (has_val_prefix prev i found) 0 found))
+    in
+    prev ++ [ slot ]
+
+-- Number of new or moved entries in `new_d[0..n]` against `old_d`.
+abbrev pub resolve_changes : List ℕ → List ℕ → ℕ → ℕ
+resolve_changes _ _ zero = 0
+resolve_changes old_d new_d (suc i) =
+    let prev = resolve_changes old_d new_d i in
+    let v = get_or new_d i 0 in
+    let delta =
+        cond (eqb v 0)
+            0
+            (let found = first_occ_prefix old_d (length old_d) v in
+             cond (eqb found 0)
+                 1
+                 (cond (eqb (found - 1) i) 0 1))
+    in
+    prev + delta
+
+-- All elements in `xs[0..n]` are strictly less than `bound`.
+abbrev pub all_lt : List ℕ → ℕ → ℕ → Type 0
+all_lt xs n bound = (k : ℕ) → k < n → get_or xs k 0 < bound
+
+-- Byte-slice prefix equality on `0..n`.
+abbrev pub bytes_eq_prefix : List ℕ → List ℕ → ℕ → Bool
+bytes_eq_prefix _ _ zero = true
+bytes_eq_prefix a b (suc k) =
+    bytes_eq_prefix a b k && eqb (get_or a k 0) (get_or b k 0)
+
+-- Whether `buf` starts with `root ++ [sep]` followed by a non-empty suffix.
+abbrev pub has_prefix_with_sep : List ℕ → List ℕ → ℕ → Bool
+has_prefix_with_sep buf root sep =
+    ltb 0 (length root)
+    && ltb (length root + 1) (length buf)
+    && bytes_eq_prefix buf root (length root)
+    && eqb (get_or buf (length root) 0) sep
+
+-- Resulting byte slice after stripping `root ++ [sep]` if present.
+abbrev pub strip_prefix_spec : List ℕ → List ℕ → ℕ → List ℕ
+strip_prefix_spec buf root sep =
+    cond (has_prefix_with_sep buf root sep)
+        (drop (length root + 1) buf)
+        buf
+
+-- Byte offset into `buf` for zero-allocation prefix stripping.
+abbrev pub strip_prefix_offset : List ℕ → List ℕ → ℕ → ℕ
+strip_prefix_offset buf root sep =
+    cond (has_prefix_with_sep buf root sep)
+        (length root + 1)
+        0

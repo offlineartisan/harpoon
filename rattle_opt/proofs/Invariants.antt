@@ -1,0 +1,14 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.harpoon_base.specs use all_lt
+from Rattle.harpoon_bridge.crate.given use check_all_lt-given
+from RattleGenerated.Prelude use ℕ, ◌-◌, ◌≤◌
+
+abbrev pub check_all_lt {𝓁} : check_all_lt-given {𝓁, _}
+check_all_lt = record {
+    check = λ now.
+        (now.k ≤ now.n)
+        × all_lt now.xs.now now.k now.bound;
+    check-measure = λ now. now.n - now.k;
+}

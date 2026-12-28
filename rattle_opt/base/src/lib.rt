@@ -1,0 +1,176 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Baseline Rattle models for `ThePrimeagen/harpoon` (`harpoon2`):
+//! 1. `resolve_displayed_base`: O(N^2) nested `index_of` scan matching upstream `list.lua`.
+//! 2. `strip_prefix_path_base`: scratch-copying prefix check matching `Path:make_relative`
+//!    prefix stripping on clean paths.
+
+pub const NEW_ITEM: u32 = 4294967295;
+
+/// Linear scan for first 1-based occurrence of `key` in `xs`, or `0` if absent.
+/// Models upstream `index_of(list_displayed, self._length, v)`.
+pub fn first_index_linear(xs: &[u32], key: u32) -> u32
+    requires bound { length xs.now < 4294967294 }
+    ensures exact { result ≡ specs.first_occ_prefix xs.now (length xs.now) key }
+    ensures range { result ≤ length xs.now }
+{
+    let n = xs.len();
+    let mut j = 0;
+    'scan: while j < n {
+        if xs[j] == key {
+            return (j + 1) as u32;
+        }
+        j += 1;
+    }
+    0
+}
+
+/// Linear scan checking whether `target` appears in `xs[0..limit]`.
+/// Models upstream `index_of(new_list, length, self.items[index], self.config)`.
+pub fn has_slot_linear(xs: &[u32], limit: usize, target: u32) -> bool
+    requires lim_bound { limit ≤ length xs.now }
+    ensures exact { result ≡ specs.has_val_prefix xs.now limit target }
+{
+    let mut k = 0;
+    'scan: while k < limit {
+        if xs[k] == target {
+            return true;
+        }
+        k += 1;
+    }
+    false
+}
+
+/// Baseline O(N^2) `resolve_displayed` slot-mapping and change counter.
+pub fn resolve_displayed_base(
+    old_disp: &[u32],
+    new_disp: &[u32],
+    out_slot: &mut [u32],
+) -> usize
+    requires old_bound { length old_disp.now < 4294967294 }
+    requires out_cap { length new_disp.now ≤ length out_slot.old }
+    ensures len_eq { length out_slot.new ≡ length out_slot.old }
+    ensures slots_exact {
+        take (length new_disp.now) out_slot.new
+            ≡ specs.resolve_state old_disp.now new_disp.now (length new_disp.now)
+    }
+    ensures changes_exact {
+        result ≡ specs.resolve_changes old_disp.now new_disp.now (length new_disp.now)
+    }
+{
+    let new_len = new_disp.len();
+    let mut i = 0;
+    let mut changes = 0;
+    'outer: while i < new_len {
+        let v = new_disp[i];
+        if v == 0 {
+            out_slot[i] = 0;
+        } else {
+            let found = first_index_linear(old_disp, v);
+            if found == 0 {
+                out_slot[i] = NEW_ITEM;
+                changes += 1;
+            } else {
+                let dup = has_slot_linear(out_slot, i, found);
+                if dup {
+                    out_slot[i] = 0;
+                } else {
+                    out_slot[i] = found;
+                }
+                let orig_j = (found - 1) as usize;
+                if orig_j != i {
+                    changes += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+    changes
+}
+
+/// Baseline copying path prefix stripper: builds `root ++ [sep]` in `scratch`
+/// and writes the normalized path into `out[..result]`.
+pub fn strip_prefix_path_base(
+    buf: &[u8],
+    root: &[u8],
+    sep: u8,
+    scratch: &mut [u8],
+    out: &mut [u8],
+) -> usize
+    requires scratch_cap { length root.now + 1 ≤ length scratch.old }
+    requires out_cap { length buf.now ≤ length out.old }
+    ensures len_eq { length out.new ≡ length out.old }
+    ensures out_bound { result ≤ length buf.now }
+    ensures exact { take result out.new ≡ specs.strip_prefix_spec buf.now root.now sep }
+{
+    let blen = buf.len();
+    let rlen = root.len();
+    if rlen > 0 && blen > rlen + 1 {
+        let mut k = 0;
+        'build_prefix: while k < rlen {
+            scratch[k] = root[k];
+            k += 1;
+        }
+        scratch[rlen] = sep;
+
+        let mut matched = true;
+        let mut j = 0;
+        'cmp_prefix: while j < rlen {
+            if buf[j] != scratch[j] {
+                matched = false;
+                break;
+            }
+            j += 1;
+        }
+        if matched && buf[rlen] != scratch[rlen] {
+            matched = false;
+        }
+
+        if matched {
+            let plen = rlen + 1;
+            let out_len = blen - plen;
+            let mut m = 0;
+            'copy_suffix: while m < out_len {
+                out[m] = buf[plen + m];
+                m += 1;
+            }
+            return out_len;
+        }
+    }
+
+    let mut m = 0;
+    'copy_all: while m < blen {
+        out[m] = buf[m];
+        m += 1;
+    }
+    blen
+}
+
+#[test]
+fn test_resolve_displayed_base()
+    panics_only_if { ⊤ }
+{
+    let old_d = [1u32, 2, 0, 1];
+    let new_d = [2u32, 0, 1, 1, 3];
+    let mut out = [0u32; 5];
+    let changes = resolve_displayed_base(&old_d, &new_d, &mut out);
+    assert_eq!(out, [2, 0, 1, 0, NEW_ITEM]);
+    assert_eq!(changes, 4);
+}
+
+#[test]
+fn test_strip_prefix_path_base()
+    panics_only_if { ⊤ }
+{
+    let buf = b"/home/user/proj/lua/a.lua";
+    let root = b"/home/user/proj";
+    let mut scratch = [0u8; 32];
+    let mut out = [0u8; 32];
+    let n = strip_prefix_path_base(buf, root, b'/', &mut scratch, &mut out);
+    assert_eq!(&out[0..n], b"lua/a.lua");
+
+    let ext = b"/tmp/other.lua";
+    let n2 = strip_prefix_path_base(ext, root, b'/', &mut scratch, &mut out);
+    assert_eq!(&out[0..n2], b"/tmp/other.lua");
+}

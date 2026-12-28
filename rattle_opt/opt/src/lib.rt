@@ -1,0 +1,158 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Optimized Rattle kernels for `ThePrimeagen/harpoon` (`harpoon2`):
+//! 1. `resolve_displayed_opt`: O(old_len + new_len + vocab) first-occurrence table +
+//!    seen-set duplicate suppression, proved exact against `resolve_state` & `resolve_changes`
+//!    (same spec as `harpoon_base::resolve_displayed_base`).
+//! 2. `strip_prefix_path_opt`: zero-allocation prefix check with early separator test,
+//!    proved exact against `strip_prefix_spec` & `strip_prefix_offset`
+//!    (same spec as `harpoon_base::strip_prefix_path_base`).
+
+use harpoon_base::NEW_ITEM;
+
+ghost {
+    from Rattle.harpoon_base.specs use
+        all_lt,
+        resolve_changes,
+        resolve_state,
+        strip_prefix_offset,
+        strip_prefix_spec
+};
+
+/// Optimized O(old_len + new_len + vocab) `resolve_displayed`:
+/// builds a first-occurrence table over `old_disp`, then resolves `new_disp`
+/// in one pass using a `seen` table for duplicate suppression.
+pub fn resolve_displayed_opt(
+    old_disp: &[u32],
+    new_disp: &[u32],
+    vocab: usize,
+    first_idx: &mut [u32],
+    seen: &mut [u8],
+    out_slot: &mut [u32],
+) -> usize
+    requires old_bound { length old_disp.now < 4294967294 }
+    requires vocab_pos { 0 < vocab }
+    requires first_cap { vocab ≤ length first_idx.old }
+    requires seen_cap { length old_disp.now ≤ length seen.old }
+    requires out_cap { length new_disp.now ≤ length out_slot.old }
+    requires old_lt { all_lt old_disp.now (length old_disp.now) vocab }
+    requires new_lt { all_lt new_disp.now (length new_disp.now) vocab }
+    ensures len_eq { length out_slot.new ≡ length out_slot.old }
+    ensures slots_exact {
+        take (length new_disp.now) out_slot.new
+            ≡ resolve_state old_disp.now new_disp.now (length new_disp.now)
+    }
+    ensures changes_exact {
+        result ≡ resolve_changes old_disp.now new_disp.now (length new_disp.now)
+    }
+{
+    let old_len = old_disp.len();
+    let new_len = new_disp.len();
+
+    let mut c = 0;
+    'clear_first: while c < vocab {
+        first_idx[c] = 0;
+        c += 1;
+    }
+
+    let mut s = 0;
+    'clear_seen: while s < old_len {
+        seen[s] = 0;
+        s += 1;
+    }
+
+    let mut j = 0;
+    'build_first: while j < old_len {
+        let v = old_disp[j] as usize;
+        if first_idx[v] == 0 {
+            first_idx[v] = (j + 1) as u32;
+        }
+        j += 1;
+    }
+
+    let mut i = 0;
+    let mut changes = 0;
+    'resolve: while i < new_len {
+        let v = new_disp[i];
+        if v == 0 {
+            out_slot[i] = 0;
+        } else {
+            let found = first_idx[v as usize];
+            if found == 0 {
+                out_slot[i] = NEW_ITEM;
+                changes += 1;
+            } else {
+                let orig_j = (found - 1) as usize;
+                if seen[orig_j] == 0 {
+                    out_slot[i] = found;
+                    seen[orig_j] = 1;
+                } else {
+                    out_slot[i] = 0;
+                }
+                if orig_j != i {
+                    changes += 1;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    changes
+}
+
+/// Zero-allocation fast path prefix check for `normalize_path`.
+/// Checks length and separator byte at `buf[root.len()]` first, then compares `buf[..root.len()]`
+/// against `root`. Returns `root.len() + 1` on match, `0` otherwise.
+pub fn strip_prefix_path_opt(buf: &[u8], root: &[u8], sep: u8) -> usize
+    ensures bound { result ≤ length buf.now }
+    ensures offset_exact { result ≡ strip_prefix_offset buf.now root.now sep }
+    ensures slice_exact { drop result buf.now ≡ strip_prefix_spec buf.now root.now sep }
+{
+    let blen = buf.len();
+    let rlen = root.len();
+    if rlen == 0 || blen <= rlen + 1 {
+        return 0;
+    }
+    if buf[rlen] != sep {
+        return 0;
+    }
+    let mut k = 0;
+    'cmp: while k < rlen {
+        if buf[k] != root[k] {
+            return 0;
+        }
+        k += 1;
+    }
+    rlen + 1
+}
+
+#[test]
+fn test_resolve_displayed_opt()
+    panics_only_if { ⊤ }
+{
+    let old_d = [1u32, 2, 0, 1];
+    let new_d = [2u32, 0, 1, 1, 3];
+    let mut first_idx = [99u32; 8];
+    let mut seen = [7u8; 4];
+    let mut out = [0u32; 5];
+    let changes = resolve_displayed_opt(&old_d, &new_d, 8, &mut first_idx, &mut seen, &mut out);
+    assert_eq!(out, [2, 0, 1, 0, NEW_ITEM]);
+    assert_eq!(changes, 4);
+}
+
+#[test]
+fn test_strip_prefix_path_opt()
+    panics_only_if { ⊤ }
+{
+    let buf = b"/home/user/proj/lua/a.lua";
+    let root = b"/home/user/proj";
+    let off = strip_prefix_path_opt(buf, root, b'/');
+    assert_eq!(&buf[off..], b"lua/a.lua");
+
+    let ext = b"/tmp/other.lua";
+    assert_eq!(strip_prefix_path_opt(ext, root, b'/'), 0);
+
+    let sibling = b"/home/user/proj_other/a.lua";
+    assert_eq!(strip_prefix_path_opt(sibling, root, b'/'), 0);
+}
